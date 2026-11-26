@@ -139,6 +139,11 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 const fmtLen=l=>Number(l).toFixed(2).replace('.',',')+' m';
 const k=l=>Number(l).toFixed(2);
+/* Dimensions : largeur × longueur */
+const fmtLar=l=>Number(l)===1?'1 m':Number(l).toFixed(2).replace('.',',')+' m';
+const dim=(lar,len)=>`${fmtLar(lar)} × ${fmtLen(len)}`;
+const dk=(lar,len)=>k(lar)+'|'+k(len);
+const sk=s=>dk(s.largeur??1,s.longueur);
 const ICON={
  box:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg>',
  wrench:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8a2.8 2.8 0 0 1-4-4l8-8-1.3-1.3a4 4 0 0 0-5-5"/><path d="M14.7 6.3 18 3"/></svg>',
@@ -148,7 +153,7 @@ const ICON={
  chev:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
  logo:'<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"><path d="M22 4 6 12v20l16 9"/><path d="M6 12l16 8 16-8-16-8M22 20v8"/><path d="M38 12v10"/><path d="m28 36 5 5 9-10"/></svg>'
 };
-const VERSION='Version 8 · boutons de correction';
+const VERSION='Version 10 · palettes de 80 cm';
 const ROLE={admin:'Administrateur',cariste:'Cariste',reparateur:'Réparateur',visiteur:'Visiteur'};
 const TABS={
   inv:{label:'Inventaire',icon:'box',roles:['admin','cariste','reparateur','visiteur']},
@@ -160,17 +165,24 @@ const TABS={
 
 let me=null, stock=[], moves=[], profils=[];
 let view='inv', histFilter='all', histLen=null, busy=false;
-const form={rep:{len:'1.40',q:0},exp:{len:'1.40',q:0,client:''}};
+const form={rep:{lar:'1.00',len:'1.40',q:0},exp:{lar:'1.00',len:'1.40',q:0,client:''}};
 const $=s=>document.querySelector(s);
 const app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const qty=l=>(stock.find(s=>k(s.longueur)===l)||{}).quantite||0;
+const qty=(lar,len)=>(stock.find(s=>sk(s)===dk(lar,len))||{}).quantite||0;
+const widths=()=>[...new Set(stock.map(s=>k(s.largeur??1)))].sort((a,b)=>b-a);
+const lensOf=lar=>stock.filter(s=>k(s.largeur??1)===lar);
+/* Si la longueur choisie n'existe pas dans cette largeur, on prend la première */
+function fixDim(f){if(!widths().includes(f.lar))f.lar=widths()[0]||'1.00';const l=lensOf(f.lar);if(l.length&&!l.some(s=>k(s.longueur)===f.len))f.len=k(l[0].longueur)}
+const sortStock=a=>a.sort((x,y)=>(y.largeur??1)-(x.largeur??1)||x.longueur-y.longueur);
 const total=()=>stock.reduce((a,s)=>a+s.quantite,0);
 const nameOf=id=>(profils.find(p=>p.id===id)||{}).nom||'Inconnu';
 
 function toast(msg,bad){const t=document.createElement('div');t.className='toast';if(bad)t.style.background='var(--danger)';t.setAttribute('role','status');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),bad?5000:2600)}
 function errMsg(e){
   if(!e)return 'Erreur inconnue.';
+  if(/quantite_max/.test(e.message||''))return 'Quantité trop grande : 1000 palettes maximum par saisie.';
+  if(/client_longueur/.test(e.message||''))return 'Texte trop long : 200 caractères maximum.';
   if(e.code==='23514')return "Stock insuffisant : quelqu'un a peut-être expédié entre-temps. Vérifiez l'inventaire.";
   if(e.code==='42501')return "Votre compte n'a pas le droit de faire cette action.";
   if(/fetch|network/i.test(e.message||''))return 'Pas de connexion internet. Réessayez dans un instant.';
@@ -190,7 +202,7 @@ async function refresh(){
   if(me&&me.guest){
     const s=await sb.from('stock').select('*').order('longueur');
     if(s.error)throw s.error;
-    stock=s.data;moves=[];profils=[];return;
+    stock=sortStock(s.data);moves=[];profils=[];return;
   }
   const [s,m,p]=await Promise.all([
     sb.from('stock').select('*').order('longueur'),
@@ -198,7 +210,7 @@ async function refresh(){
     sb.from('profils').select('*').order('nom')
   ]);
   const e=s.error||m.error||p.error; if(e)throw e;
-  stock=s.data;moves=m.data;profils=p.data;
+  stock=sortStock(s.data);moves=m.data;profils=p.data;
 }
 const TOKEN_KEY='sb-wflzjtyscvybocfinfeu-auth-token';
 const isNetErr=e=>!navigator.onLine||!e||/fetch|network|load failed|timeout|connexion/i.test(e.message||String(e));
@@ -311,24 +323,28 @@ function vInv(){
     <div class="top"><h2>${me.guest?'Stock disponible':'Mon inventaire'}</h2><span class="pill${me.guest?' blue':''}">${me.guest?'Lecture seule':'Connecté'}</span></div>
     <div class="total"><span class="eyebrow">Total des palettes réparées</span><span class="big num">${total()}</span>
       ${last?`<span class="muted" style="font-size:14px">Dernière modification : ${when(last.cree_le).replace(' – ',' à ')}, par ${esc(nameOf(last.utilisateur))}</span>`:''}</div>
-    <h3>Largeur : 1 mètre</h3>
-    <div class="rows">${stock.map(s=>`<button class="row${s.quantite?'':' zero'}" data-len="${k(s.longueur)}">
-      <span><span class="len">${fmtLen(s.longueur)}</span><br><span class="sub">Palettes réparées</span></span>
-      <span class="qty num">${s.quantite}</span>${me.guest?'<span></span>':ICON.chev}</button>`).join('')}</div>
+    ${widths().map(w=>{const rows=lensOf(w),tot=rows.reduce((a,s)=>a+s.quantite,0);return `
+    <div class="top"><h3>Largeur : ${Number(w)===1?'1 mètre':fmtLar(w).replace(' m',' mètre')}</h3><span class="muted num">${tot} palettes</span></div>
+    <div class="rows">${rows.map(s=>`<button class="row${s.quantite?'':' zero'}" data-len="${sk(s)}">
+      <span><span class="len">${fmtLen(s.longueur)}</span><br><span class="sub">${dim(s.largeur??1,s.longueur)}</span></span>
+      <span class="qty num">${s.quantite}</span>${me.guest?'<span></span>':ICON.chev}</button>`).join('')}</div>`}).join('')}
   </section>`;
 }
 
 /* ===== Saisie commune ===== */
-const lenOpts=(sel,withStock)=>stock.map(s=>`<option value="${k(s.longueur)}"${k(s.longueur)===sel?' selected':''}>${withStock?'1 × ':''}${fmtLen(s.longueur)}${withStock?` (${s.quantite} en stock)`:''}</option>`).join('');
+const larOpts=sel=>widths().map(w=>`<option value="${w}"${w===sel?' selected':''}>${Number(w)===1?'1 mètre':fmtLar(w).replace(' m',' mètre')}</option>`).join('');
+const lenOpts=(lar,sel,withStock)=>lensOf(lar).map(s=>`<option value="${k(s.longueur)}"${k(s.longueur)===sel?' selected':''}>${fmtLen(s.longueur)}${withStock?` (${s.quantite} en stock)`:''}</option>`).join('');
 const stepsFix=`<div class="steps"><button type="button" class="minus" data-d="10">−10</button><button type="button" class="minus" data-d="1">−1</button><button type="button" data-d="-1">+1</button><button type="button" data-d="-10">+10</button></div>`;
 const stepsHtml=`<div class="steps"><button type="button" data-d="-10">-10</button><button type="button" data-d="-1">-1</button><button type="button" class="plus" data-d="1">+1</button><button type="button" class="plus" data-d="10">+10</button></div>`;
+const QMAX=1000; /* maximum par saisie, comme dans la base */
 function bindQty(f,inp,upd){
-  $(inp).oninput=e=>{f.q=Math.max(0,parseInt(e.target.value)||0);upd()};
-  document.querySelectorAll('.steps button').forEach(b=>b.onclick=()=>{f.q=Math.max(0,f.q+ +b.dataset.d);$(inp).value=f.q;upd()});
+  const clamp=v=>Math.min(QMAX,Math.max(0,v));
+  $(inp).oninput=e=>{f.q=clamp(parseInt(e.target.value)||0);if(+e.target.value>QMAX)e.target.value=f.q;upd()};
+  document.querySelectorAll('.steps button').forEach(b=>b.onclick=()=>{f.q=clamp(f.q+ +b.dataset.d);$(inp).value=f.q;upd()});
 }
 async function addMove(type,f,client){
   busy=true;
-  const {error}=await sb.from('mouvements').insert({type,longueur:+f.len,quantite:f.q,client:client||null});
+  const {error}=await sb.from('mouvements').insert({type,largeur:+f.lar,longueur:+f.len,quantite:f.q,client:client||null});
   if(error){busy=false;toast(errMsg(error),true);try{await refresh()}catch(e){}render();return false}
   try{await refresh()}catch(e){}
   busy=false;return true;
@@ -336,18 +352,18 @@ async function addMove(type,f,client){
 
 /* ===== Réparation (ajout) et correction (retrait) ===== */
 function vRep(){
-  const f=form.rep; if(!f.mode)f.mode='add'; if(f.motif==null)f.motif='';
+  const f=form.rep;fixDim(f); if(!f.mode)f.mode='add'; if(f.motif==null)f.motif='';
   const fix=f.mode==='fix';
   const seg=(m,l)=>`<button type="button" data-mode="${m}" aria-pressed="${f.mode===m}" style="flex:1;font-size:16px;padding:10px">${l}</button>`;
   return `<section class="card stack">
     <div class="top" style="justify-content:flex-start">${ICON.wrench.replace('<svg','<svg width="32" height="32" style="color:var(--green)"')}<h2>${fix?'Corriger le stock':'Nouvelle réparation'}</h2></div>
     <div class="filters" id="rmode" style="flex-wrap:nowrap">${seg('add','+ Ajouter des réparées')}${seg('fix','− Corriger une erreur')}</div>
     ${fix?'<p class="note" style="margin:0">Retire des palettes enregistrées par erreur. La correction reste visible dans l\'historique.</p>':''}
-    <div class="field"><label for="rw">Largeur</label><select id="rw"><option>1 mètre</option></select></div>
-    <div class="field"><label for="rl">Longueur</label><select id="rl">${lenOpts(f.len,fix)}</select></div>
+    <div class="field"><label for="rw">Largeur</label><select id="rw">${larOpts(f.lar)}</select></div>
+    <div class="field"><label for="rl">Longueur</label><select id="rl">${lenOpts(f.lar,f.len,fix)}</select></div>
     <div class="field"><label for="rq" style="margin-bottom:0">${fix?'Palettes à retirer du stock':'Quantité réparée'}</label>
       <div class="qtybox">${fix?`<div class="neg"><span aria-hidden="true">−</span><input id="rq" class="num" type="number" inputmode="numeric" min="0" value="${f.q}" style="width:3.6ch;text-align:left;padding:4px 0"></div>${stepsFix}`:`<input id="rq" class="num" type="number" inputmode="numeric" min="0" value="${f.q}">${stepsHtml}`}</div></div>
-    ${fix?`<div class="field"><label for="rm">Motif de la correction (facultatif)</label><input id="rm" placeholder="ex. Erreur de saisie, mauvaise longueur" value="${esc(f.motif)}"></div>`:''}
+    ${fix?`<div class="field"><label for="rm">Motif de la correction (facultatif)</label><input id="rm" maxlength="200" placeholder="ex. Erreur de saisie, mauvaise longueur" value="${esc(f.motif)}"></div>`:''}
     <button class="btn${fix?' blue':''}" id="rgo" disabled>${fix?'Valider la correction':'Valider la réparation'}</button>
     <div class="preview num" id="rprev"></div>
   </section>`;
@@ -355,23 +371,24 @@ function vRep(){
 function bindRep(){
   const f=form.rep,fix=f.mode==='fix';
   const upd=()=>{
-    const cur=qty(f.len),after=fix?cur-f.q:cur+f.q,p=$('#rprev');
+    const cur=qty(f.lar,f.len),after=fix?cur-f.q:cur+f.q,p=$('#rprev');
     p.style.color=after<0?'var(--danger)':'';
     p.textContent=after<0
-      ?`Impossible : il n'y a que ${cur} palettes en ${fmtLen(f.len)}.`
-      :`Stock ${fmtLen(f.len)} : ${cur} ${fix?'−':'+'} ${f.q} = ${after} palettes`;
+      ?`Impossible : il n'y a que ${cur} palettes en ${dim(f.lar,f.len)}.`
+      :`Stock ${dim(f.lar,f.len)} : ${cur} ${fix?'−':'+'} ${f.q} = ${after} palettes`;
     $('#rgo').disabled=!(f.q>0&&after>=0);
   };
   document.querySelectorAll('#rmode button').forEach(b=>b.onclick=()=>{f.mode=b.dataset.mode;f.q=0;render()});
+  $('#rw').onchange=e=>{f.lar=e.target.value;fixDim(f);render()};
   $('#rl').onchange=e=>{f.len=e.target.value;upd()};
   if($('#rm'))$('#rm').oninput=e=>{f.motif=e.target.value};
   bindQty(f,'#rq',upd);
   $('#rgo').onclick=async()=>{
     const b=$('#rgo');b.disabled=true;b.textContent='Enregistrement…';const q=f.q;
     if(fix){
-      if(await addMove('correction',f,f.motif.trim())){toast(`Correction : −${q} palettes ${fmtLen(f.len)}`);f.q=0;f.motif='';f.mode='add';render()}
+      if(await addMove('correction',f,f.motif.trim())){toast(`Correction : −${q} palettes ${dim(f.lar,f.len)}`);f.q=0;f.motif='';f.mode='add';render()}
     }else{
-      if(await addMove('reparation',f)){toast(`+${q} palettes ${fmtLen(f.len)} ajoutées au stock`);f.q=0;render()}
+      if(await addMove('reparation',f)){toast(`+${q} palettes ${dim(f.lar,f.len)} ajoutées au stock`);f.q=0;render()}
     }
   };
   upd();
@@ -379,30 +396,32 @@ function bindRep(){
 
 /* ===== Expédition ===== */
 function vExp(){
-  const f=form.exp;
+  const f=form.exp;fixDim(f);
   return `<section class="card stack">
     <div class="top" style="justify-content:flex-start">${ICON.truck.replace('<svg','<svg width="32" height="32" style="color:var(--green)"')}<h2>Nouvelle expédition</h2></div>
-    <div class="field"><label for="el">Dimension expédiée</label><select id="el">${lenOpts(f.len,true)}</select></div>
+    <div class="field"><label for="ew">Largeur</label><select id="ew">${larOpts(f.lar)}</select></div>
+    <div class="field"><label for="el">Longueur expédiée</label><select id="el">${lenOpts(f.lar,f.len,true)}</select></div>
     <div class="field"><label for="eq" style="margin-bottom:0">Quantité expédiée</label>
       <div class="qtybox"><input id="eq" class="num" type="number" inputmode="numeric" min="0" value="${f.q}">${stepsHtml}</div></div>
-    <div class="field"><label for="ec">Client destinataire</label><input id="ec" placeholder="Nom du client (facultatif)" value="${esc(f.client)}"></div>
+    <div class="field"><label for="ec">Client destinataire</label><input id="ec" maxlength="200" placeholder="Nom du client (facultatif)" value="${esc(f.client)}"></div>
     <button class="btn blue" id="ego" disabled>Valider l'expédition</button>
     <div class="result" id="eres"></div>
   </section>`;
 }
 function bindExp(){
-  const f=form.exp,upd=()=>{const cur=qty(f.len),after=cur-f.q,r=$('#eres');
+  const f=form.exp,upd=()=>{const cur=qty(f.lar,f.len),after=cur-f.q,r=$('#eres');
     r.className='result'+(after<0?' bad':'');
     r.innerHTML=after<0
-      ?`<span class="eyebrow">Stock insuffisant</span><span class="big num">${cur} palettes</span><span class="preview">Il ne reste que ${cur} palettes en ${fmtLen(f.len)}. Réduisez la quantité.</span>`
+      ?`<span class="eyebrow">Stock insuffisant</span><span class="big num">${cur} palettes</span><span class="preview">Il ne reste que ${cur} palettes en ${dim(f.lar,f.len)}. Réduisez la quantité.</span>`
       :`<span class="eyebrow">Nouveau stock</span><span class="big num">${after} palettes</span><span class="preview num">${cur} − ${f.q} = ${after}</span>`;
     $('#ego').disabled=!(f.q>0&&after>=0)};
+  $('#ew').onchange=e=>{f.lar=e.target.value;fixDim(f);render()};
   $('#el').onchange=e=>{f.len=e.target.value;upd()};
   $('#ec').oninput=e=>{f.client=e.target.value};
   bindQty(f,'#eq',upd);
   $('#ego').onclick=async()=>{
     const b=$('#ego');b.disabled=true;b.textContent='Enregistrement…';const q=f.q;
-    if(await addMove('expedition',f,f.client.trim())){toast(`Expédition validée : −${q} palettes ${fmtLen(f.len)}`);f.q=0;f.client='';render()}
+    if(await addMove('expedition',f,f.client.trim())){toast(`Expédition validée : −${q} palettes ${dim(f.lar,f.len)}`);f.q=0;f.client='';render()}
   };
   upd();
 }
@@ -411,17 +430,17 @@ function bindExp(){
 function vHist(){
   let list=moves;
   if(histFilter!=='all')list=list.filter(m=>m.type===histFilter);
-  if(histLen)list=list.filter(m=>k(m.longueur)===histLen);
+  if(histLen)list=list.filter(m=>dk(m.largeur??1,m.longueur)===histLen);
   const fb=(key,l)=>`<button data-f="${key}" aria-pressed="${histFilter===key}">${l}</button>`;
   return `<section class="card stack">
     <h2>Historique des mouvements</h2>
     <div class="filters">${fb('all','Tout')}${fb('reparation','Réparations')}${fb('expedition','Expéditions')}${fb('correction','Corrections')}
-      ${histLen?`<button data-clear aria-pressed="true">${fmtLen(histLen)} ✕</button>`:''}</div>
+      ${histLen?`<button data-clear aria-pressed="true">${dim(...histLen.split('|'))} ✕</button>`:''}</div>
     <div class="hist">${list.length?list.map(m=>`<article class="mv">
       <span class="when">${when(m.cree_le)}</span>
       <span class="pill${m.type==='expedition'?' blue':m.type==='correction'?' off':''}">${m.type==='expedition'?'Expédition':m.type==='correction'?'Correction':'Réparation'}</span>
       <span class="q num">${m.type==='reparation'?'+':'−'}${m.quantite} palettes</span>
-      <span class="meta">Dimension : 1 × ${fmtLen(m.longueur)}<br>Utilisateur : ${esc(nameOf(m.utilisateur))}${m.client?`<br>${m.type==='correction'?'Motif':'Client'} : ${esc(m.client)}`:''}</span>
+      <span class="meta">Dimension : ${dim(m.largeur??1,m.longueur)}<br>Utilisateur : ${esc(nameOf(m.utilisateur))}${m.client?`<br>${m.type==='correction'?'Motif':'Client'} : ${esc(m.client)}`:''}</span>
     </article>`).join(''):'<p class="muted">Aucun mouvement pour le moment. Les réparations et expéditions apparaîtront ici.</p>'}</div>
   </section>`;
 }
