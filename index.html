@@ -83,6 +83,12 @@ input:focus,select:focus,button:focus-visible{outline:3px solid color-mix(in srg
 .row{display:grid;grid-template-columns:1fr auto 20px;align-items:center;gap:12px;padding:16px 20px;border:1px solid var(--line);border-radius:16px;background:var(--card);cursor:pointer;width:100%;font:inherit;color:inherit;text-align:left}
 .row:hover{border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
 .row .len{font-size:22px;font-weight:700}
+.wtabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.wtabs button{font:inherit;display:grid;justify-items:center;gap:2px;padding:10px 4px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg);cursor:pointer;min-width:0}
+.wtabs button b{font-size:17px}
+.wtabs button span{font-size:13px;color:var(--muted)}
+.wtabs button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
+.wtabs button[aria-pressed="true"] span{color:#fff;opacity:.9}
 .row .sub{font-size:15px;color:var(--muted)}
 .row .qty{font-size:36px;font-weight:700}
 .row.zero .qty{color:var(--muted);font-weight:500}
@@ -153,7 +159,7 @@ const ICON={
  chev:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
  logo:'<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"><path d="M22 4 6 12v20l16 9"/><path d="M6 12l16 8 16-8-16-8M22 20v8"/><path d="M38 12v10"/><path d="m28 36 5 5 9-10"/></svg>'
 };
-const VERSION='Version 10 · palettes de 80 cm';
+const VERSION='Version 11 · 4 largeurs, boutons dans l\'inventaire';
 const ROLE={admin:'Administrateur',cariste:'Cariste',reparateur:'Réparateur',visiteur:'Visiteur'};
 const TABS={
   inv:{label:'Inventaire',icon:'box',roles:['admin','cariste','reparateur','visiteur']},
@@ -165,16 +171,18 @@ const TABS={
 
 let me=null, stock=[], moves=[], profils=[];
 let view='inv', histFilter='all', histLen=null, busy=false;
+/* Largeur affichée dans l'inventaire (mémorisée sur cet appareil) */
+let invW=(()=>{try{return localStorage.getItem('largeur-inventaire')||'1.00'}catch(e){return '1.00'}})();
 const form={rep:{lar:'1.00',len:'1.40',q:0},exp:{lar:'1.00',len:'1.40',q:0,client:''}};
 const $=s=>document.querySelector(s);
 const app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const qty=(lar,len)=>(stock.find(s=>sk(s)===dk(lar,len))||{}).quantite||0;
-const widths=()=>[...new Set(stock.map(s=>k(s.largeur??1)))].sort((a,b)=>b-a);
+const widths=()=>[...new Set(stock.map(s=>k(s.largeur??1)))].sort((a,b)=>a-b);
 const lensOf=lar=>stock.filter(s=>k(s.largeur??1)===lar);
 /* Si la longueur choisie n'existe pas dans cette largeur, on prend la première */
 function fixDim(f){if(!widths().includes(f.lar))f.lar=widths()[0]||'1.00';const l=lensOf(f.lar);if(l.length&&!l.some(s=>k(s.longueur)===f.len))f.len=k(l[0].longueur)}
-const sortStock=a=>a.sort((x,y)=>(y.largeur??1)-(x.largeur??1)||x.longueur-y.longueur);
+const sortStock=a=>a.sort((x,y)=>(x.largeur??1)-(y.largeur??1)||x.longueur-y.longueur);
 const total=()=>stock.reduce((a,s)=>a+s.quantite,0);
 const nameOf=id=>(profils.find(p=>p.id===id)||{}).nom||'Inconnu';
 
@@ -323,11 +331,13 @@ function vInv(){
     <div class="top"><h2>${me.guest?'Stock disponible':'Mon inventaire'}</h2><span class="pill${me.guest?' blue':''}">${me.guest?'Lecture seule':'Connecté'}</span></div>
     <div class="total"><span class="eyebrow">Total des palettes réparées</span><span class="big num">${total()}</span>
       ${last?`<span class="muted" style="font-size:14px">Dernière modification : ${when(last.cree_le).replace(' – ',' à ')}, par ${esc(nameOf(last.utilisateur))}</span>`:''}</div>
-    ${widths().map(w=>{const rows=lensOf(w),tot=rows.reduce((a,s)=>a+s.quantite,0);return `
-    <div class="top"><h3>Largeur : ${Number(w)===1?'1 mètre':fmtLar(w).replace(' m',' mètre')}</h3><span class="muted num">${tot} palettes</span></div>
+    ${(()=>{const ws=widths();if(!ws.includes(invW))invW=ws.includes('1.00')?'1.00':ws[0];
+      const tot=w=>lensOf(w).reduce((a,s)=>a+s.quantite,0),rows=lensOf(invW);
+      return `<div class="wtabs" role="group" aria-label="Choisir la largeur">${ws.map(w=>`<button type="button" data-w="${w}" aria-pressed="${w===invW}"><b>${fmtLar(w)}</b><span class="num">${tot(w)}</span></button>`).join('')}</div>
+    <div class="top"><h3>Largeur : ${Number(invW)===1?'1 mètre':fmtLar(invW).replace(' m',' mètre')}</h3><span class="muted num">${tot(invW)} palettes</span></div>
     <div class="rows">${rows.map(s=>`<button class="row${s.quantite?'':' zero'}" data-len="${sk(s)}">
       <span><span class="len">${fmtLen(s.longueur)}</span><br><span class="sub">${dim(s.largeur??1,s.longueur)}</span></span>
-      <span class="qty num">${s.quantite}</span>${me.guest?'<span></span>':ICON.chev}</button>`).join('')}</div>`}).join('')}
+      <span class="qty num">${s.quantite}</span>${me.guest?'<span></span>':ICON.chev}</button>`).join('')}</div>`})()}
   </section>`;
 }
 
@@ -533,6 +543,7 @@ function render(){
   if(view!=='compte'&&!TABS[view].roles.includes(me.role))view='inv';
   const V={inv:vInv,rep:vRep,exp:vExp,hist:vHist,admin:vAdmin,compte:vCompte};
   shell(V[view]());
+  if(view==='inv')document.querySelectorAll('.wtabs button').forEach(b=>b.onclick=()=>{invW=b.dataset.w;try{localStorage.setItem('largeur-inventaire',invW)}catch(e){}render()});
   if(view==='inv'&&!me.guest)document.querySelectorAll('.row').forEach(r=>r.onclick=()=>{histLen=r.dataset.len;histFilter='all';view='hist';render();window.scrollTo(0,0)});
   if(view==='rep')bindRep();if(view==='exp')bindExp();if(view==='hist')bindHist();if(view==='admin')bindAdmin();if(view==='compte')bindCompte();
 }
