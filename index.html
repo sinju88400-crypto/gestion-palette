@@ -89,6 +89,7 @@ input:focus,select:focus,button:focus-visible{outline:3px solid color-mix(in srg
 .wtabs button span{font-size:13px;color:var(--muted)}
 .wtabs button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:#fff}
 .wtabs button[aria-pressed="true"] span{color:#fff;opacity:.9}
+.ctabs button[aria-pressed="true"]{background:var(--blue);border-color:var(--blue)}
 .row .sub{font-size:15px;color:var(--muted)}
 .row .qty{font-size:36px;font-weight:700}
 .row.zero .qty{color:var(--muted);font-weight:500}
@@ -148,8 +149,12 @@ const k=l=>Number(l).toFixed(2);
 /* Dimensions : largeur × longueur */
 const fmtLar=l=>Number(l)===1?'1 m':Number(l).toFixed(2).replace('.',',')+' m';
 const dim=(lar,len)=>`${fmtLar(lar)} × ${fmtLen(len)}`;
-const dk=(lar,len)=>k(lar)+'|'+k(len);
-const sk=s=>dk(s.largeur??1,s.longueur);
+/* Résistance de la palette */
+const CATS=[['legere','Légère'],['moyenne','Moyenne'],['lourde','Lourde']];
+const catName=c=>(CATS.find(x=>x[0]===c)||[,'Moyenne'])[1];
+const dimc=(lar,len,cat)=>`${dim(lar,len)} · ${catName(cat)}`;
+const dk=(lar,len,cat)=>k(lar)+'|'+k(len)+'|'+(cat||'moyenne');
+const sk=s=>dk(s.largeur??1,s.longueur,s.categorie);
 const ICON={
  box:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/></svg>',
  wrench:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8a2.8 2.8 0 0 1-4-4l8-8-1.3-1.3a4 4 0 0 0-5-5"/><path d="M14.7 6.3 18 3"/></svg>',
@@ -159,7 +164,7 @@ const ICON={
  chev:'<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 6 6 6-6 6"/></svg>',
  logo:'<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"><path d="M22 4 6 12v20l16 9"/><path d="M6 12l16 8 16-8-16-8M22 20v8"/><path d="M38 12v10"/><path d="m28 36 5 5 9-10"/></svg>'
 };
-const VERSION='Version 11 · 4 largeurs, boutons dans l\'inventaire';
+const VERSION='Version 12 · catégories de résistance';
 const ROLE={admin:'Administrateur',cariste:'Cariste',reparateur:'Réparateur',visiteur:'Visiteur'};
 const TABS={
   inv:{label:'Inventaire',icon:'box',roles:['admin','cariste','reparateur','visiteur']},
@@ -173,16 +178,18 @@ let me=null, stock=[], moves=[], profils=[];
 let view='inv', histFilter='all', histLen=null, busy=false;
 /* Largeur affichée dans l'inventaire (mémorisée sur cet appareil) */
 let invW=(()=>{try{return localStorage.getItem('largeur-inventaire')||'1.00'}catch(e){return '1.00'}})();
-const form={rep:{lar:'1.00',len:'1.40',q:0},exp:{lar:'1.00',len:'1.40',q:0,client:''}};
+let invC=(()=>{try{return localStorage.getItem('categorie-inventaire')||'moyenne'}catch(e){return 'moyenne'}})();
+const form={rep:{lar:'1.00',len:'1.40',cat:'moyenne',q:0},exp:{lar:'1.00',len:'1.40',cat:'moyenne',q:0,client:''}};
 const $=s=>document.querySelector(s);
 const app=$('#app');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const qty=(lar,len)=>(stock.find(s=>sk(s)===dk(lar,len))||{}).quantite||0;
+const qty=(lar,len,cat)=>(stock.find(s=>sk(s)===dk(lar,len,cat))||{}).quantite||0;
 const widths=()=>[...new Set(stock.map(s=>k(s.largeur??1)))].sort((a,b)=>a-b);
-const lensOf=lar=>stock.filter(s=>k(s.largeur??1)===lar);
+const lensOf=(lar,cat)=>stock.filter(s=>k(s.largeur??1)===lar&&(!cat||(s.categorie||'moyenne')===cat));
 /* Si la longueur choisie n'existe pas dans cette largeur, on prend la première */
-function fixDim(f){if(!widths().includes(f.lar))f.lar=widths()[0]||'1.00';const l=lensOf(f.lar);if(l.length&&!l.some(s=>k(s.longueur)===f.len))f.len=k(l[0].longueur)}
-const sortStock=a=>a.sort((x,y)=>(x.largeur??1)-(y.largeur??1)||x.longueur-y.longueur);
+function fixDim(f){if(!widths().includes(f.lar))f.lar=widths()[0]||'1.00';if(!CATS.some(c=>c[0]===f.cat))f.cat='moyenne';const l=lensOf(f.lar,f.cat);if(l.length&&!l.some(s=>k(s.longueur)===f.len))f.len=k(l[0].longueur)}
+const catIdx=c=>CATS.findIndex(x=>x[0]===(c||'moyenne'));
+const sortStock=a=>a.sort((x,y)=>(x.largeur??1)-(y.largeur??1)||x.longueur-y.longueur||catIdx(x.categorie)-catIdx(y.categorie));
 const total=()=>stock.reduce((a,s)=>a+s.quantite,0);
 const nameOf=id=>(profils.find(p=>p.id===id)||{}).nom||'Inconnu';
 
@@ -332,18 +339,21 @@ function vInv(){
     <div class="total"><span class="eyebrow">Total des palettes réparées</span><span class="big num">${total()}</span>
       ${last?`<span class="muted" style="font-size:14px">Dernière modification : ${when(last.cree_le).replace(' – ',' à ')}, par ${esc(nameOf(last.utilisateur))}</span>`:''}</div>
     ${(()=>{const ws=widths();if(!ws.includes(invW))invW=ws.includes('1.00')?'1.00':ws[0];
-      const tot=w=>lensOf(w).reduce((a,s)=>a+s.quantite,0),rows=lensOf(invW);
-      return `<div class="wtabs" role="group" aria-label="Choisir la largeur">${ws.map(w=>`<button type="button" data-w="${w}" aria-pressed="${w===invW}"><b>${fmtLar(w)}</b><span class="num">${tot(w)}</span></button>`).join('')}</div>
-    <div class="top"><h3>Largeur : ${Number(invW)===1?'1 mètre':fmtLar(invW).replace(' m',' mètre')}</h3><span class="muted num">${tot(invW)} palettes</span></div>
+      if(!CATS.some(c=>c[0]===invC))invC='moyenne';
+      const tot=(w,c)=>lensOf(w,c).reduce((a,s)=>a+s.quantite,0),rows=lensOf(invW,invC);
+      return `<div class="wtabs" role="group" aria-label="Choisir la largeur" style="grid-template-columns:repeat(${ws.length},1fr)">${ws.map(w=>`<button type="button" data-w="${w}" aria-pressed="${w===invW}"><b>${fmtLar(w)}</b><span class="num">${tot(w)}</span></button>`).join('')}</div>
+    <div class="wtabs ctabs" role="group" aria-label="Choisir la résistance" style="grid-template-columns:repeat(3,1fr)">${CATS.map(([c,n])=>`<button type="button" data-c="${c}" aria-pressed="${c===invC}"><b>${n}</b><span class="num">${tot(invW,c)}</span></button>`).join('')}</div>
+    <div class="top"><h3>${Number(invW)===1?'1 mètre':fmtLar(invW).replace(' m',' mètre')} · ${catName(invC)}</h3><span class="muted num">${tot(invW,invC)} palettes</span></div>
     <div class="rows">${rows.map(s=>`<button class="row${s.quantite?'':' zero'}" data-len="${sk(s)}">
-      <span><span class="len">${fmtLen(s.longueur)}</span><br><span class="sub">${dim(s.largeur??1,s.longueur)}</span></span>
+      <span><span class="len">${fmtLen(s.longueur)}</span><br><span class="sub">${dimc(s.largeur??1,s.longueur,s.categorie)}</span></span>
       <span class="qty num">${s.quantite}</span>${me.guest?'<span></span>':ICON.chev}</button>`).join('')}</div>`})()}
   </section>`;
 }
 
 /* ===== Saisie commune ===== */
 const larOpts=sel=>widths().map(w=>`<option value="${w}"${w===sel?' selected':''}>${Number(w)===1?'1 mètre':fmtLar(w).replace(' m',' mètre')}</option>`).join('');
-const lenOpts=(lar,sel,withStock)=>lensOf(lar).map(s=>`<option value="${k(s.longueur)}"${k(s.longueur)===sel?' selected':''}>${fmtLen(s.longueur)}${withStock?` (${s.quantite} en stock)`:''}</option>`).join('');
+const catOpts=sel=>CATS.map(([c,n])=>`<option value="${c}"${c===sel?' selected':''}>${n}</option>`).join('');
+const lenOpts=(lar,cat,sel,withStock)=>lensOf(lar,cat).map(s=>`<option value="${k(s.longueur)}"${k(s.longueur)===sel?' selected':''}>${fmtLen(s.longueur)}${withStock?` (${s.quantite} en stock)`:''}</option>`).join('');
 const stepsFix=`<div class="steps"><button type="button" class="minus" data-d="10">−10</button><button type="button" class="minus" data-d="1">−1</button><button type="button" data-d="-1">+1</button><button type="button" data-d="-10">+10</button></div>`;
 const stepsHtml=`<div class="steps"><button type="button" data-d="-10">-10</button><button type="button" data-d="-1">-1</button><button type="button" class="plus" data-d="1">+1</button><button type="button" class="plus" data-d="10">+10</button></div>`;
 const QMAX=1000; /* maximum par saisie, comme dans la base */
@@ -354,7 +364,7 @@ function bindQty(f,inp,upd){
 }
 async function addMove(type,f,client){
   busy=true;
-  const {error}=await sb.from('mouvements').insert({type,largeur:+f.lar,longueur:+f.len,quantite:f.q,client:client||null});
+  const {error}=await sb.from('mouvements').insert({type,largeur:+f.lar,longueur:+f.len,categorie:f.cat,quantite:f.q,client:client||null});
   if(error){busy=false;toast(errMsg(error),true);try{await refresh()}catch(e){}render();return false}
   try{await refresh()}catch(e){}
   busy=false;return true;
@@ -370,7 +380,8 @@ function vRep(){
     <div class="filters" id="rmode" style="flex-wrap:nowrap">${seg('add','+ Ajouter des réparées')}${seg('fix','− Corriger une erreur')}</div>
     ${fix?'<p class="note" style="margin:0">Retire des palettes enregistrées par erreur. La correction reste visible dans l\'historique.</p>':''}
     <div class="field"><label for="rw">Largeur</label><select id="rw">${larOpts(f.lar)}</select></div>
-    <div class="field"><label for="rl">Longueur</label><select id="rl">${lenOpts(f.lar,f.len,fix)}</select></div>
+    <div class="field"><label for="rc">Résistance</label><select id="rc">${catOpts(f.cat)}</select></div>
+    <div class="field"><label for="rl">Longueur</label><select id="rl">${lenOpts(f.lar,f.cat,f.len,fix)}</select></div>
     <div class="field"><label for="rq" style="margin-bottom:0">${fix?'Palettes à retirer du stock':'Quantité réparée'}</label>
       <div class="qtybox">${fix?`<div class="neg"><span aria-hidden="true">−</span><input id="rq" class="num" type="number" inputmode="numeric" min="0" value="${f.q}" style="width:3.6ch;text-align:left;padding:4px 0"></div>${stepsFix}`:`<input id="rq" class="num" type="number" inputmode="numeric" min="0" value="${f.q}">${stepsHtml}`}</div></div>
     ${fix?`<div class="field"><label for="rm">Motif de la correction (facultatif)</label><input id="rm" maxlength="200" placeholder="ex. Erreur de saisie, mauvaise longueur" value="${esc(f.motif)}"></div>`:''}
@@ -381,24 +392,25 @@ function vRep(){
 function bindRep(){
   const f=form.rep,fix=f.mode==='fix';
   const upd=()=>{
-    const cur=qty(f.lar,f.len),after=fix?cur-f.q:cur+f.q,p=$('#rprev');
+    const cur=qty(f.lar,f.len,f.cat),after=fix?cur-f.q:cur+f.q,p=$('#rprev');
     p.style.color=after<0?'var(--danger)':'';
     p.textContent=after<0
-      ?`Impossible : il n'y a que ${cur} palettes en ${dim(f.lar,f.len)}.`
-      :`Stock ${dim(f.lar,f.len)} : ${cur} ${fix?'−':'+'} ${f.q} = ${after} palettes`;
+      ?`Impossible : il n'y a que ${cur} palettes en ${dimc(f.lar,f.len,f.cat)}.`
+      :`Stock ${dimc(f.lar,f.len,f.cat)} : ${cur} ${fix?'−':'+'} ${f.q} = ${after} palettes`;
     $('#rgo').disabled=!(f.q>0&&after>=0);
   };
   document.querySelectorAll('#rmode button').forEach(b=>b.onclick=()=>{f.mode=b.dataset.mode;f.q=0;render()});
   $('#rw').onchange=e=>{f.lar=e.target.value;fixDim(f);render()};
+  $('#rc').onchange=e=>{f.cat=e.target.value;fixDim(f);render()};
   $('#rl').onchange=e=>{f.len=e.target.value;upd()};
   if($('#rm'))$('#rm').oninput=e=>{f.motif=e.target.value};
   bindQty(f,'#rq',upd);
   $('#rgo').onclick=async()=>{
     const b=$('#rgo');b.disabled=true;b.textContent='Enregistrement…';const q=f.q;
     if(fix){
-      if(await addMove('correction',f,f.motif.trim())){toast(`Correction : −${q} palettes ${dim(f.lar,f.len)}`);f.q=0;f.motif='';f.mode='add';render()}
+      if(await addMove('correction',f,f.motif.trim())){toast(`Correction : −${q} palettes ${dimc(f.lar,f.len,f.cat)}`);f.q=0;f.motif='';f.mode='add';render()}
     }else{
-      if(await addMove('reparation',f)){toast(`+${q} palettes ${dim(f.lar,f.len)} ajoutées au stock`);f.q=0;render()}
+      if(await addMove('reparation',f)){toast(`+${q} palettes ${dimc(f.lar,f.len,f.cat)} ajoutées au stock`);f.q=0;render()}
     }
   };
   upd();
@@ -410,7 +422,8 @@ function vExp(){
   return `<section class="card stack">
     <div class="top" style="justify-content:flex-start">${ICON.truck.replace('<svg','<svg width="32" height="32" style="color:var(--green)"')}<h2>Nouvelle expédition</h2></div>
     <div class="field"><label for="ew">Largeur</label><select id="ew">${larOpts(f.lar)}</select></div>
-    <div class="field"><label for="el">Longueur expédiée</label><select id="el">${lenOpts(f.lar,f.len,true)}</select></div>
+    <div class="field"><label for="ek">Résistance</label><select id="ek">${catOpts(f.cat)}</select></div>
+    <div class="field"><label for="el">Longueur expédiée</label><select id="el">${lenOpts(f.lar,f.cat,f.len,true)}</select></div>
     <div class="field"><label for="eq" style="margin-bottom:0">Quantité expédiée</label>
       <div class="qtybox"><input id="eq" class="num" type="number" inputmode="numeric" min="0" value="${f.q}">${stepsHtml}</div></div>
     <div class="field"><label for="ec">Client destinataire</label><input id="ec" maxlength="200" placeholder="Nom du client (facultatif)" value="${esc(f.client)}"></div>
@@ -419,19 +432,20 @@ function vExp(){
   </section>`;
 }
 function bindExp(){
-  const f=form.exp,upd=()=>{const cur=qty(f.lar,f.len),after=cur-f.q,r=$('#eres');
+  const f=form.exp,upd=()=>{const cur=qty(f.lar,f.len,f.cat),after=cur-f.q,r=$('#eres');
     r.className='result'+(after<0?' bad':'');
     r.innerHTML=after<0
-      ?`<span class="eyebrow">Stock insuffisant</span><span class="big num">${cur} palettes</span><span class="preview">Il ne reste que ${cur} palettes en ${dim(f.lar,f.len)}. Réduisez la quantité.</span>`
+      ?`<span class="eyebrow">Stock insuffisant</span><span class="big num">${cur} palettes</span><span class="preview">Il ne reste que ${cur} palettes en ${dimc(f.lar,f.len,f.cat)}. Réduisez la quantité.</span>`
       :`<span class="eyebrow">Nouveau stock</span><span class="big num">${after} palettes</span><span class="preview num">${cur} − ${f.q} = ${after}</span>`;
     $('#ego').disabled=!(f.q>0&&after>=0)};
   $('#ew').onchange=e=>{f.lar=e.target.value;fixDim(f);render()};
+  $('#ek').onchange=e=>{f.cat=e.target.value;fixDim(f);render()};
   $('#el').onchange=e=>{f.len=e.target.value;upd()};
   $('#ec').oninput=e=>{f.client=e.target.value};
   bindQty(f,'#eq',upd);
   $('#ego').onclick=async()=>{
     const b=$('#ego');b.disabled=true;b.textContent='Enregistrement…';const q=f.q;
-    if(await addMove('expedition',f,f.client.trim())){toast(`Expédition validée : −${q} palettes ${dim(f.lar,f.len)}`);f.q=0;f.client='';render()}
+    if(await addMove('expedition',f,f.client.trim())){toast(`Expédition validée : −${q} palettes ${dimc(f.lar,f.len,f.cat)}`);f.q=0;f.client='';render()}
   };
   upd();
 }
@@ -440,17 +454,17 @@ function bindExp(){
 function vHist(){
   let list=moves;
   if(histFilter!=='all')list=list.filter(m=>m.type===histFilter);
-  if(histLen)list=list.filter(m=>dk(m.largeur??1,m.longueur)===histLen);
+  if(histLen)list=list.filter(m=>dk(m.largeur??1,m.longueur,m.categorie)===histLen);
   const fb=(key,l)=>`<button data-f="${key}" aria-pressed="${histFilter===key}">${l}</button>`;
   return `<section class="card stack">
     <h2>Historique des mouvements</h2>
     <div class="filters">${fb('all','Tout')}${fb('reparation','Réparations')}${fb('expedition','Expéditions')}${fb('correction','Corrections')}
-      ${histLen?`<button data-clear aria-pressed="true">${dim(...histLen.split('|'))} ✕</button>`:''}</div>
+      ${histLen?`<button data-clear aria-pressed="true">${dimc(...histLen.split('|'))} ✕</button>`:''}</div>
     <div class="hist">${list.length?list.map(m=>`<article class="mv">
       <span class="when">${when(m.cree_le)}</span>
       <span class="pill${m.type==='expedition'?' blue':m.type==='correction'?' off':''}">${m.type==='expedition'?'Expédition':m.type==='correction'?'Correction':'Réparation'}</span>
       <span class="q num">${m.type==='reparation'?'+':'−'}${m.quantite} palettes</span>
-      <span class="meta">Dimension : ${dim(m.largeur??1,m.longueur)}<br>Utilisateur : ${esc(nameOf(m.utilisateur))}${m.client?`<br>${m.type==='correction'?'Motif':'Client'} : ${esc(m.client)}`:''}</span>
+      <span class="meta">Dimension : ${dimc(m.largeur??1,m.longueur,m.categorie)}<br>Utilisateur : ${esc(nameOf(m.utilisateur))}${m.client?`<br>${m.type==='correction'?'Motif':'Client'} : ${esc(m.client)}`:''}</span>
     </article>`).join(''):'<p class="muted">Aucun mouvement pour le moment. Les réparations et expéditions apparaîtront ici.</p>'}</div>
   </section>`;
 }
@@ -543,7 +557,8 @@ function render(){
   if(view!=='compte'&&!TABS[view].roles.includes(me.role))view='inv';
   const V={inv:vInv,rep:vRep,exp:vExp,hist:vHist,admin:vAdmin,compte:vCompte};
   shell(V[view]());
-  if(view==='inv')document.querySelectorAll('.wtabs button').forEach(b=>b.onclick=()=>{invW=b.dataset.w;try{localStorage.setItem('largeur-inventaire',invW)}catch(e){}render()});
+  if(view==='inv')document.querySelectorAll('.wtabs button[data-w]').forEach(b=>b.onclick=()=>{invW=b.dataset.w;try{localStorage.setItem('largeur-inventaire',invW)}catch(e){}render()});
+  if(view==='inv')document.querySelectorAll('.ctabs button').forEach(b=>b.onclick=()=>{invC=b.dataset.c;try{localStorage.setItem('categorie-inventaire',invC)}catch(e){}render()});
   if(view==='inv'&&!me.guest)document.querySelectorAll('.row').forEach(r=>r.onclick=()=>{histLen=r.dataset.len;histFilter='all';view='hist';render();window.scrollTo(0,0)});
   if(view==='rep')bindRep();if(view==='exp')bindExp();if(view==='hist')bindHist();if(view==='admin')bindAdmin();if(view==='compte')bindCompte();
 }
